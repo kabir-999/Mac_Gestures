@@ -77,6 +77,37 @@ enum Shapes {
             }
             add("s", pts)
         }
+        // W: down, up to a middle peak, down, up.
+        add("w", [(0.0, 1.0), (0.25, 0.0), (0.5, 0.65), (0.75, 0.0), (1.0, 1.0)])
+        add("w", [(0.0, 1.0), (0.2, 0.0), (0.5, 0.8), (0.8, 0.0), (1.0, 1.0)])
+
+        // P: up the stem, round the bowl clockwise, back to the middle of the stem.
+        func bowl(_ top: Double, _ mid: Double) -> [(Double, Double)] {
+            var pts: [(Double, Double)] = []
+            let cy = (top + mid) / 2, r = (top - mid) / 2
+            for i in 0...20 {
+                let a: Double = (90.0 - 180.0 * Double(i) / 20.0) * Double.pi / 180.0
+                pts.append((0.15 + 0.85 * cos(a), cy + r * sin(a)))
+            }
+            return [(0.0, top)] + pts + [(0.0, mid)]
+        }
+        add("p", [(0.0, 0.0)] + bowl(1.0, 0.45))
+        add("p", [(0.0, 0.0)] + bowl(1.0, 0.55))
+        // P drawn stem-down first, then back up and round the bowl.
+        add("p", [(0.0, 1.0), (0.0, 0.0), (0.0, 0.98)] + bowl(1.0, 0.5))
+
+        // Small a: bowl counter-clockwise from the top-right, then straight down the right side.
+        for (startDeg, tail) in [(40.0, 0.0), (60.0, 0.0), (40.0, -0.12)] {
+            var pts: [(Double, Double)] = []
+            for i in 0...36 {
+                let a: Double = (startDeg + 360.0 * Double(i) / 36.0) * Double.pi / 180.0
+                pts.append((0.5 + 0.5 * cos(a), 0.5 + 0.5 * sin(a)))
+            }
+            let x = pts.last!.0
+            pts.append((x, 0.0))
+            if tail != 0 { pts.append((x + 0.12, 0.05)) }
+            add("a", pts)
+        }
         return t
     }
 
@@ -88,11 +119,12 @@ enum Shapes {
 
     /// Shapes whose stroke must end near where it started, and ones that must not.
     private static let closedShapes: Set<String> = ["circle", "triangle", "square"]
-    private static let openShapes: Set<String> = ["c", "s", "z", "check", "caret"]
+    private static let openShapes: Set<String> = ["c", "s", "z", "check", "caret", "w", "p", "a"]
     /// Sharp corners each shape may have (curves have none).
     private static let allowedCorners: [String: ClosedRange<Int>] = [
         "circle": 0...1, "c": 0...1, "s": 0...1,
         "triangle": 2...3, "square": 3...5, "z": 2...2, "check": 1...1, "caret": 1...1,
+        "w": 3...4, "p": 2...3, "a": 1...2,
     ]
 
     /// Total turning of the stroke in degrees: (net signed turn, total absolute turn).
@@ -121,6 +153,9 @@ enum Shapes {
         case "c": return (160...335).contains(net) && total < 420
         case "s": return net < 150 && total > 230 && total < 640
         case "triangle": return (170...330).contains(net) && total < 450
+        case "w": return (90...230).contains(net) && total > 350
+        case "p": return (60...490).contains(net)
+        case "a": return (330...600).contains(net)
         default: return true
         }
     }

@@ -5,7 +5,7 @@ import AudioToolbox
 // MARK: - Action strings
 //
 //  playPause, next, previous, mute, volumeUp, volumeDown, brightnessUp, brightnessDown
-//  missionControl, appWindows, showDesktop, screenshot, lockScreen, aiAnalyze, none
+//  missionControl, appWindows, showDesktop, screenshot, screenRecord, lockScreen, aiAnalyze, none
 //  open:<App name | /path | URL>      e.g. open:Notes, open:https://youtube.com
 //  openId:<bundle id>                 e.g. openId:com.google.Chrome (works wherever the app lives)
 //  keys:<combo>                       e.g. keys:cmd+shift+4, keys:left, keys:ctrl+right
@@ -34,6 +34,7 @@ enum Actions {
         case "appWindows": run(missionControlPath, ["2"])
         case "showDesktop": run(missionControlPath, ["1"])
         case "screenshot": Keys.post("cmd+shift+4")
+        case "screenRecord": open("/System/Applications/Utilities/Screenshot.app")   // recording toolbar
         case "aiAnalyze": AIAnalyzer.shared.run()
         case "lockScreen": Keys.post("ctrl+cmd+q")
         case "open": open(arg)

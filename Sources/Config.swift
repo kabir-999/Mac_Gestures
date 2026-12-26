@@ -59,18 +59,21 @@ struct Config {
 
     var topButtons: [ButtonSpec] = [
         ButtonSpec(label: "Screenshot", icon: "camera.viewfinder", action: "screenshot"),
-        ButtonSpec(label: "Desktop", icon: "menubar.dock.rectangle", action: "showDesktop"),
+        ButtonSpec(label: "Record", icon: "record.circle", action: "screenRecord"),
         ButtonSpec(label: "Play/Pause", icon: "playpause.fill", action: "playPause"),
         ButtonSpec(label: "AI Analyze", icon: "sparkles", action: "aiAnalyze"),
     ]
 
-    /// Shape name → action. Shapes: circle, c, s, triangle, square, check, caret, z,
+    /// Shape name → action. Shapes: circle, c, s, triangle, w, p, a (small a), square, check, caret, z,
     /// swipeUp, swipeDown, swipeLeft, swipeRight
     var shapes: [String: String] = [
         "c": "openId:com.apple.calculator",
         "s": "openId:com.spotify.client",
         "triangle": "openId:com.google.Chrome",
         "circle": "openId:com.microsoft.VSCode",
+        "w": "openId:com.microsoft.Word",
+        "p": "openId:com.microsoft.Powerpoint",
+        "a": "openId:com.google.antigravity-ide",
     ]
     /// 0...1, how closely a drawing must match a shape.
     var shapeMinScore = 0.82

@@ -6,11 +6,11 @@ Control your Mac straight from the trackpad. Only the trackpad triggers gestures
 |---|---|
 | Start right at the **right edge** and slide up/down | Volume |
 | Start right at the **left edge** and slide up/down | Screen brightness |
-| Start at the **top edge**, slide sideways, then lift | Shows a button bar: Screenshot · Desktop · Play/Pause · **AI Analyze**. Lift on a button to run it; slide down to cancel. |
+| Start at the **top edge**, slide sideways, then lift | Shows a button bar: Screenshot · Record · Play/Pause · **AI Analyze**. Lift on a button to run it; slide down to cancel. |
 | Start at the **bottom edge** and slide sideways | Skip back/forward in video (← / →) |
 | **Double-tap** the top area | Play / Pause |
 | **Tap** a corner | Mute |
-| In the **middle** of the trackpad: press and hold until the ink window appears, then draw | **C** → Calculator · **S** → Spotify · **triangle** → Chrome · **circle** → VS Code |
+| In the **middle** of the trackpad: press and hold until the ink window appears, then draw | **C** → Calculator · **S** → Spotify · **triangle** → Chrome · **circle** → VS Code · **W** → Word · **P** → PowerPoint · **a** → Antigravity |
 
 While you draw, the stroke shows on screen. It turns green with the app's name when the shape is recognized, and red when it isn't, in which case nothing happens. If the recognizer isn't sure, it does nothing rather than guess. Ordinary cursor movement, clicks, and two-finger scrolling are not affected. A gesture only starts when your finger begins right at an edge and slides along it.
 
@@ -63,7 +63,7 @@ Use **Menu bar ✋ → Edit Settings…** to open `~/Library/Application Support
 | Action | Does |
 |---|---|
 | `playPause`, `next`, `previous`, `mute`, `volumeUp`, `volumeDown`, `brightnessUp`, `brightnessDown` | Media keys |
-| `missionControl`, `appWindows`, `showDesktop`, `screenshot`, `lockScreen` | System functions |
+| `missionControl`, `appWindows`, `showDesktop`, `screenshot`, `screenRecord`, `lockScreen` | System functions |
 | `aiAnalyze` | Screenshot → Qwen reads the page → summary or answers |
 | `open:Notes`, `open:/Applications/Safari.app`, `open:https://youtube.com` | Opens an app, path, or URL |
 | `keys:cmd+shift+4`, `keys:ctrl+right`, `keys:space` | Presses a keyboard shortcut |
