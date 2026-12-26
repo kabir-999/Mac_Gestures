@@ -64,7 +64,8 @@ struct Config {
         ButtonSpec(label: "AI Analyze", icon: "sparkles", action: "aiAnalyze"),
     ]
 
-    /// Shape name → action. Shapes: circle, c, s, triangle, w, p, a (small a), square, check, caret, z,
+    /// Shape name → action. Shapes: circle, c, s, triangle, w, p, a (small a), envelope, brace,
+    /// moon, star, 2…9 (1 = a straight line down: "swipeDown"), square, check, caret, z,
     /// swipeUp, swipeDown, swipeLeft, swipeRight
     var shapes: [String: String] = [
         "c": "openId:com.apple.calculator",
@@ -74,6 +75,12 @@ struct Config {
         "w": "openId:com.microsoft.Word",
         "p": "openId:com.microsoft.Powerpoint",
         "a": "openId:com.google.antigravity-ide",
+        "envelope": "aiReply",
+        "brace": "aiCode",
+        "moon": "nightMode",
+        "star": "dayMode",
+        "swipeDown": "tab:1", "2": "tab:2", "3": "tab:3", "4": "tab:4", "5": "tab:5",
+        "6": "tab:6", "7": "tab:7", "8": "tab:8", "9": "tab:9",
     ]
     /// 0...1, how closely a drawing must match a shape.
     var shapeMinScore = 0.82
@@ -83,6 +90,14 @@ struct Config {
     /// AI Analyzer (Groq): vision model reads the screenshot, answer model summarizes / answers.
     var aiVisionModel = "qwen/qwen3.8-27b"
     var aiAnswerModel = "openai/gpt-oss-120b"
+    var aiSpeechModel = "whisper-large-v3-turbo"
+
+    /// Hold a corner (seconds) for: bottom-left = voice question, top-left = clipboard history.
+    var cornerHoldTime = 0.6
+    var voiceCornerEnabled = true
+    var clipboardCornerEnabled = true
+    /// Rest 4 fingers to summon the fidget spinner.
+    var fidgetEnabled = true
 
     var modifierFlag: CGEventFlags {
         switch modifier.lowercased() {
@@ -100,7 +115,8 @@ extension Config: Codable {
         case modifier, suppressCursor, edgeWidth, topBand, bottomBand
         case volumeSensitivity, brightnessSensitivity, scrubStep, scrubBackAction, scrubForwardAction
         case topTapAction, cornerTapAction, topButtons, shapes, shapeMinScore, shapeMinMargin
-        case aiVisionModel, aiAnswerModel
+        case aiVisionModel, aiAnswerModel, aiSpeechModel
+        case cornerHoldTime, voiceCornerEnabled, clipboardCornerEnabled, fidgetEnabled
         case typingGuard, edgeStartWindow, edgeActivateDistance, palmMaxAxis
     }
 
@@ -130,6 +146,11 @@ extension Config: Codable {
         edgeActivateDistance = v(.edgeActivateDistance, edgeActivateDistance)
         palmMaxAxis = v(.palmMaxAxis, palmMaxAxis)
         aiAnswerModel = v(.aiAnswerModel, aiAnswerModel)
+        aiSpeechModel = v(.aiSpeechModel, aiSpeechModel)
+        cornerHoldTime = v(.cornerHoldTime, cornerHoldTime)
+        voiceCornerEnabled = v(.voiceCornerEnabled, voiceCornerEnabled)
+        clipboardCornerEnabled = v(.clipboardCornerEnabled, clipboardCornerEnabled)
+        fidgetEnabled = v(.fidgetEnabled, fidgetEnabled)
     }
 }
 

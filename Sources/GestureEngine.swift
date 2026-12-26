@@ -10,6 +10,9 @@ final class GestureEngine {
         case passthrough // modifier + multi-finger or physical click: let macOS handle it
         case pending     // one finger down, not moved enough to decide yet
         case volume, brightness, buttons, scrub, shape
+        case voice      // holding bottom-left corner: recording a question
+        case clipboard  // holding top-left corner: picking from clipboard history
+        case fidget     // 4 fingers: fidget spinner
     }
 
     var enabled = true
@@ -38,6 +41,10 @@ final class GestureEngine {
     private var lastKeyTime = 0.0
     /// Last trackpad frame time (to detect frames that stopped arriving).
     private var lastFrameTime = 0.0
+    /// Fidget spinner: when 4 resting fingers were first seen, and finger angles last frame.
+    private var fidgetCandidate: (time: Double, center: CGPoint)?
+    private var fidgetAngles: [Int32: Double] = [:]
+    private var clipItems: [String] = []
 
     private var cfg: Config { ConfigStore.current }
     private let moveThreshold = 0.035
@@ -87,11 +94,21 @@ final class GestureEngine {
     }
 
     private func isCorner(_ p: CGPoint) -> Bool { (isLeftEdge(p) || isRightEdge(p)) && (isTop(p) || isBottom(p)) }
+    /// Corner areas for press-and-hold (a little bigger than the tap corners).
+    private func isBottomLeftHold(_ p: CGPoint) -> Bool { p.x < 0.16 && p.y < 0.22 }
+    private func isTopLeftHold(_ p: CGPoint) -> Bool { p.x < 0.16 && p.y > 0.78 }
 
     // MARK: frames
 
     /// Called for every key press (from the event tap). Only used to ignore palms while typing.
-    func noteKeyPress() { lastKeyTime = CACurrentMediaTime() }
+    func noteKeyPress() {
+        lastKeyTime = CACurrentMediaTime()
+        // Typing while "holding" the voice corner = it was a resting palm, not a question.
+        if mode == .voice || mode == .clipboard {
+            cancel()
+            mode = .waitLift
+        }
+    }
 
     func process(device dev: UInt, touches: [Touch]) {
         let now = CACurrentMediaTime()
@@ -139,7 +156,20 @@ final class GestureEngine {
             mode = .pending
 
         case .waitLift, .passthrough:
-            if touches.isEmpty { mode = .idle }
+            if touches.isEmpty { mode = .idle; fidgetCandidate = nil; return }
+            if mode == .passthrough && direct && cfg.fidgetEnabled && touches.count >= 4 {
+                checkFidget(touches, now: now)
+            } else {
+                fidgetCandidate = nil
+            }
+
+        case .fidget:
+            if touches.isEmpty {
+                FidgetSpinner.shared.release()
+                mode = .idle
+                return
+            }
+            spinFidget(touches, now: now)
 
         default:
             if !gestureKeyActive() {
@@ -152,7 +182,7 @@ final class GestureEngine {
                 mode = touches.isEmpty ? .idle : .waitLift
                 return
             }
-            if touches.count > 1 {
+            if touches.count > 1 && mode != .voice && mode != .clipboard {
                 // A second finger = scrolling/zooming, never an edge gesture. Stop right away.
                 if mode == .pending || (direct && [.volume, .brightness, .scrub].contains(mode)) {
                     cancel()
@@ -175,6 +205,22 @@ final class GestureEngine {
         if mode == .pending {
             let dx = (p.x - start.x) * 1.6, dy = p.y - start.y   // trackpad aspect correction
             let moved = hypot(dx, dy) > moveThreshold
+            if direct && !moved && !clickSeen && now - startTime > cfg.cornerHoldTime {
+                if cfg.voiceCornerEnabled && isBottomLeftHold(start) {
+                    mode = .voice
+                    Log.info("Gesture: voice (hold bottom-left)")
+                    AIAnalyzer.shared.beginVoice()
+                    return
+                }
+                if cfg.clipboardCornerEnabled && isTopLeftHold(start) {
+                    mode = .clipboard
+                    clipItems = Array(ClipboardHistory.shared.items.prefix(8))
+                    selected = clipItems.isEmpty ? nil : 0
+                    ClipboardPopup.shared.show(clipItems, selected: selected)
+                    Log.info("Gesture: clipboard (hold top-left)")
+                    return
+                }
+            }
             if direct && !moved && !clickSeen && isMiddle(start) && now - startTime > longPressTime {
                 // Direct mode: press-and-hold, then draw.
                 mode = .shape
@@ -265,6 +311,17 @@ final class GestureEngine {
                 selected = min(n - 1, max(0, Int(f * Double(n))))
             }
             ButtonStrip.shared.select(selected)
+        case .clipboard:
+            guard !clipItems.isEmpty else { break }
+            if abs(p.x - start.x) > 0.25 {
+                selected = nil   // slid sideways: cancel
+            } else {
+                let i = Int(max(0, (start.y - p.y)) / 0.07)
+                selected = min(clipItems.count - 1, i)
+            }
+            ClipboardPopup.shared.select(selected)
+        case .voice:
+            break   // just listening until the finger lifts
         case .shape:
             if let l = path.last, hypot(p.x - l.x, p.y - l.y) > 0.004 {
                 path.append(p)
@@ -321,6 +378,16 @@ final class GestureEngine {
             }
         case .volume, .brightness, .scrub:
             suppressUntil = now + 0.5
+        case .voice:
+            suppressUntil = now + 0.5
+            AIAnalyzer.shared.endVoice()
+        case .clipboard:
+            suppressUntil = now + 0.5
+            ClipboardPopup.shared.hide()
+            if let i = selected, i < clipItems.count {
+                ClipboardHistory.shared.paste(clipItems[i])
+                HUD.shared.show(symbol: "doc.on.clipboard", text: "Pasted")
+            }
         default:
             break
         }
@@ -340,8 +407,61 @@ final class GestureEngine {
     private func cancel() {
         if mode == .buttons { ButtonStrip.shared.hide() }
         if mode == .shape { InkTrail.shared.cancel() }
+        if mode == .voice { AIAnalyzer.shared.cancelVoice() }
+        if mode == .clipboard { ClipboardPopup.shared.hide() }
+        if mode == .fidget { FidgetSpinner.shared.release() }
         selected = nil
         path = []
+    }
+
+    // MARK: fidget spinner
+
+    private func centroid(_ touches: [Touch]) -> CGPoint {
+        let n = Double(touches.count)
+        return CGPoint(x: touches.reduce(0) { $0 + $1.x } / n, y: touches.reduce(0) { $0 + $1.y } / n)
+    }
+
+    /// 4+ fingers resting still for a moment → spinner appears.
+    private func checkFidget(_ touches: [Touch], now: Double) {
+        let c = centroid(touches)
+        if let cand = fidgetCandidate, hypot((c.x - cand.center.x) * 1.6, c.y - cand.center.y) < 0.03 {
+            if now - cand.time > 0.35 {
+                mode = .fidget
+                fidgetCandidate = nil
+                fidgetAngles = angles(touches)
+                lastFrameTime = now
+                FidgetSpinner.shared.show()
+                Log.info("Gesture: fidget spinner")
+            }
+        } else {
+            fidgetCandidate = (now, c)   // moving (e.g. a 4-finger swipe) → start over
+        }
+    }
+
+    private func angles(_ touches: [Touch]) -> [Int32: Double] {
+        let c = centroid(touches)
+        var out: [Int32: Double] = [:]
+        for t in touches { out[t.id] = atan2(t.y - c.y, (t.x - c.x) * 1.6) }
+        return out
+    }
+
+    /// Twisting the fingers turns the spinner.
+    private func spinFidget(_ touches: [Touch], now: Double) {
+        guard touches.count >= 2 else { fidgetAngles = [:]; return }
+        let current = angles(touches)
+        var sum = 0.0, n = 0.0
+        for (id, a) in current {
+            guard let prev = fidgetAngles[id] else { continue }
+            var d = a - prev
+            while d > .pi { d -= 2 * .pi }
+            while d < -.pi { d += 2 * .pi }
+            sum += d; n += 1
+        }
+        fidgetAngles = current
+        if n > 0 {
+            let dt = max(0.001, now - lastFrameTime)
+            FidgetSpinner.shared.twist(sum / n * 180 / .pi * 2.5, dt: dt)
+        }
     }
 
     static func describe(_ action: String) -> String {
@@ -387,7 +507,7 @@ final class GestureEngine {
                 swallowUpUntil = now + 2
             }
             return true
-        case .volume, .brightness, .buttons, .scrub, .shape:
+        case .volume, .brightness, .buttons, .scrub, .shape, .voice, .clipboard, .fidget:
             return true
         case .idle:
             return CACurrentMediaTime() < suppressUntil

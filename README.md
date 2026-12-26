@@ -16,6 +16,19 @@ While you draw, the stroke shows on screen. It turns green with the app's name w
 
 To go back to needing a held key, set `"modifier": "command"` in the settings.
 
+### More gestures
+
+| Gesture | Does |
+|---|---|
+| Hold in the middle, then draw **✉️** (a box, then a V inside, without lifting) | AI drafts a reply to the email or chat on screen and copies it, ready to paste with ⌘V |
+| Hold, then draw **{** or **}** | AI explains the code on screen, plus bugs and fixes |
+| Hold, then draw **🌙** (crescent) | Night mode: dark mode, Night Shift on, brightness down |
+| Hold, then draw **⭐** (5-point star) | Day mode: light mode, Night Shift off, brightness up |
+| Hold, then draw a digit: **1** (a straight line down) through **9** | Jumps to that tab (⌘N in browsers and terminals, Ctrl+N in VS Code and Antigravity) |
+| **Hold the bottom-left corner** and speak, then lift | Voice question about the screen (Groq Whisper, then AI) |
+| **Hold the top-left corner** | Clipboard history: slide down to pick, lift to paste, slide sideways to cancel. Kept in memory only; passwords are skipped. |
+| **Rest 4 fingers** for a moment, then twist | Fidget spinner 🌀 (it keeps spinning after you let go) |
+
 ### AI Analyze
 
 1. Takes a screenshot of the screen you're on.

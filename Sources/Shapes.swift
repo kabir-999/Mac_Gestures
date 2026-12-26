@@ -108,6 +108,67 @@ enum Shapes {
             if tail != 0 { pts.append((x + 0.12, 0.05)) }
             add("a", pts)
         }
+
+        // Helper: points along an (elliptical) arc, angles in degrees.
+        func arc(_ cx: Double, _ cy: Double, _ rx: Double, _ ry: Double,
+                 _ from: Double, _ to: Double, _ n: Int = 24) -> [(Double, Double)] {
+            var out: [(Double, Double)] = []
+            for i in 0...n {
+                let a: Double = (from + (to - from) * Double(i) / Double(n)) * Double.pi / 180.0
+                out.append((cx + rx * cos(a), cy + ry * sin(a)))
+            }
+            return out
+        }
+        func mirrorX(_ v: [(Double, Double)]) -> [(Double, Double)] { v.map { (1.0 - $0.0, $0.1) } }
+
+        // Envelope: rectangle, then a V inside, in one stroke (either direction round the box).
+        add("envelope", [(0, 1), (1, 1), (1, 0), (0, 0), (0, 1), (0.5, 0.45), (1, 1)])
+        add("envelope", [(0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0.5, 0.45), (1, 1)])
+        add("envelope", [(1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0.5, 0.45), (0, 1)])
+
+        // Curly braces { and }.
+        let brace: [(Double, Double)] = arc(0.85, 0.85, 0.35, 0.15, 90, 180, 8)
+            + [(0.5, 0.6)] + arc(0.25, 0.6, 0.25, 0.1, 0, -90, 6)
+            + arc(0.25, 0.4, 0.25, 0.1, 90, 0, 6) + [(0.5, 0.15)] + arc(0.85, 0.15, 0.35, 0.15, 180, 270, 8)
+        add("brace", brace)
+        add("brace", mirrorX(brace))
+
+        // Crescent moon: big outer arc, then a smaller inner arc back to the start (closed, two tips).
+        let outer = arc(0.5, 0.5, 0.5, 0.5, 80, 280, 30)
+        let inner = arc(0.85, 0.5, 0.558, 0.558, 242, 118, 20)
+        let moon = outer + inner
+        add("moon", moon)
+        add("moon", Array(moon.reversed()))
+        add("moon", mirrorX(moon))
+        add("moon", mirrorX(Array(moon.reversed())))
+
+        // Five-point star, drawn in one stroke.
+        for startIdx in 0..<5 {
+            var star: [(Double, Double)] = []
+            for k in 0...5 {
+                let idx = (startIdx + k * 2) % 5
+                let a: Double = (90.0 + 72.0 * Double(idx)) * Double.pi / 180.0
+                star.append((0.5 + 0.5 * cos(a), 0.5 + 0.5 * sin(a)))
+            }
+            add("star", star)
+            add("star", mirrorX(star))
+        }
+
+        // Digits (1 is a straight line down, handled as "swipeDown").
+        add("2", arc(0.5, 0.7, 0.5, 0.3, 160, -30, 16) + [(0.0, 0.0), (1.0, 0.0)])
+        add("2", arc(0.5, 0.72, 0.45, 0.28, 170, -20, 16) + [(0.05, 0.0), (1.0, 0.05)])
+        add("3", arc(0.45, 0.75, 0.45, 0.25, 150, -90, 16) + arc(0.45, 0.25, 0.5, 0.25, 90, -150, 16))
+        add("4", [(0.65, 1.0), (0.0, 0.35), (1.0, 0.35)])
+        add("4", [(0.15, 1.0), (0.0, 0.4), (1.0, 0.4)])
+        add("5", [(0.95, 1.0), (0.15, 1.0), (0.1, 0.58)] + arc(0.45, 0.32, 0.45, 0.3, 150, -150, 16))
+        add("5", [(0.1, 1.0), (0.1, 0.58)] + arc(0.45, 0.32, 0.45, 0.3, 150, -150, 16))
+        add("6", [(0.85, 1.0), (0.45, 0.9), (0.2, 0.65)] + arc(0.5, 0.3, 0.32, 0.3, 180, 530, 24))
+        add("7", [(0.0, 1.0), (1.0, 1.0), (0.35, 0.0)])
+        add("7", [(0.0, 1.0), (1.0, 1.0), (0.5, 0.0)])
+        add("8", arc(0.5, 0.75, 0.4, 0.25, 30, 270, 16) + arc(0.5, 0.25, 0.45, 0.25, 90, -270, 24)
+            + arc(0.5, 0.75, 0.4, 0.25, 270, 390, 8))
+        add("9", arc(0.45, 0.72, 0.45, 0.28, 20, 380, 24) + [(0.88, 0.0)])
+        add("9", arc(0.45, 0.75, 0.45, 0.25, 0, 360, 24) + [(0.9, 0.0)])
         return t
     }
 
@@ -118,17 +179,20 @@ enum Shapes {
     }
 
     /// Shapes whose stroke must end near where it started, and ones that must not.
-    private static let closedShapes: Set<String> = ["circle", "triangle", "square"]
-    private static let openShapes: Set<String> = ["c", "s", "z", "check", "caret", "w", "p", "a"]
+    private static let closedShapes: Set<String> = ["circle", "triangle", "square", "moon", "star", "8"]
+    private static let openShapes: Set<String> = ["c", "s", "z", "check", "caret", "w", "p", "a",
+                                                   "envelope", "brace", "2", "3", "4", "5", "6", "7", "9"]
     /// Sharp corners each shape may have (curves have none).
     private static let allowedCorners: [String: ClosedRange<Int>] = [
         "circle": 0...1, "c": 0...1, "s": 0...1,
         "triangle": 2...3, "square": 3...5, "z": 2...2, "check": 1...1, "caret": 1...1,
         "w": 3...4, "p": 2...3, "a": 1...2,
+        "moon": 1...2, "star": 3...5, "envelope": 4...6, "brace": 1...3,
+        "2": 1...2, "3": 1...3, "4": 0...2, "5": 1...3, "6": 0...1, "7": 1...2, "8": 2...5, "9": 1...2,
     ]
 
     /// Total turning of the stroke in degrees: (net signed turn, total absolute turn).
-    private static func turning(_ pts: [CGPoint]) -> (net: Double, total: Double) {
+    static func turning(_ pts: [CGPoint]) -> (net: Double, total: Double) {
         let p = resample(pts)
         var net = 0.0, total = 0.0
         var prev: Double?
@@ -156,12 +220,24 @@ enum Shapes {
         case "w": return (90...230).contains(net) && total > 350
         case "p": return (60...490).contains(net)
         case "a": return (330...600).contains(net)
+        case "moon": return (170...280).contains(net) && (330...520).contains(total)
+        case "star": return (500...660).contains(net)
+        case "envelope": return (260...560).contains(net) && (450...640).contains(total)
+        case "brace": return (110...230).contains(net) && (370...580).contains(total)
+        case "2": return net < 100 && (310...430).contains(total)
+        case "3": return (180...300).contains(net) && (460...580).contains(total)
+        case "4": return (60...170).contains(net) && total < 240
+        case "5": return net < 160 && (290...490).contains(total)
+        case "6": return (350...460).contains(net) && (370...480).contains(total)
+        case "7": return (80...160).contains(net) && total < 220
+        case "8": return net < 120 && (560...680).contains(total)
+        case "9": return (90...530).contains(net) && (390...540).contains(total)
         default: return true
         }
     }
 
     /// Counts sharp turns in the stroke (local maxima of turning angle above ~60°).
-    private static func cornerCount(_ pts: [CGPoint]) -> Int {
+    static func cornerCount(_ pts: [CGPoint]) -> Int {
         let p = resample(pts)
         let k = 4
         var angles = [Double](repeating: 0, count: p.count)
@@ -203,7 +279,7 @@ enum Shapes {
             let cross: Double = (b.x - a.x) * (a.y - p.y) - (a.x - p.x) * (b.y - a.y)
             maxDev = max(maxDev, abs(cross) / max(chord, 1e-6))
         }
-        if chord > 0.12 && maxDev / chord < 0.17 {
+        if chord > 0.22 && maxDev / chord < 0.17 {
             let dx = pts.last!.x - pts.first!.x, dy = pts.last!.y - pts.first!.y
             if abs(dx) > abs(dy) { return Match(name: dx > 0 ? "swipeRight" : "swipeLeft", score: 1, margin: 1) }
             return Match(name: dy > 0 ? "swipeUp" : "swipeDown", score: 1, margin: 1)
@@ -231,7 +307,7 @@ enum Shapes {
     }
 
     /// Moving-average smoothing to take the jitter out of a finger stroke.
-    private static func smooth(_ p: [CGPoint]) -> [CGPoint] {
+    static func smooth(_ p: [CGPoint]) -> [CGPoint] {
         guard p.count > 4 else { return p }
         var out = p
         for i in 1..<(p.count - 1) {

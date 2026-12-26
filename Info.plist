@@ -20,6 +20,10 @@
     <string>13.0</string>
     <key>LSUIElement</key>
     <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>GestureZones listens only while you hold the bottom-left corner, to transcribe your question for AI.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>GestureZones switches between dark and light mode for the Night/Day gestures.</string>
     <key>NSHighResolutionCapable</key>
     <true/>
 </dict>

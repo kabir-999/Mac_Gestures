@@ -67,13 +67,13 @@ private func symbol(_ name: String, size: CGFloat, color: NSColor = .white) -> N
 
 final class HUD {
     static let shared = HUD()
-    private let panel = OverlayPanel(size: NSSize(width: 260, height: 60))
+    private let panel = OverlayPanel(size: NSSize(width: 340, height: 60))
     private let view = HUDView()
     private var hideWork: DispatchWorkItem?
 
     private init() { panel.install(view) }
 
-    func show(symbol: String, level: Double? = nil, text: String? = nil) {
+    func show(symbol: String, level: Double? = nil, text: String? = nil, sticky: Bool = false) {
         view.symbolName = symbol
         view.level = level
         view.text = text
@@ -82,9 +82,15 @@ final class HUD {
         panel.setFrameOrigin(NSPoint(x: vf.midX - panel.frame.width / 2, y: vf.minY + 90))
         panel.fadeIn()
         hideWork?.cancel()
+        guard !sticky else { return }   // stays until hide()
         let w = DispatchWorkItem { [weak self] in self?.panel.fadeOut() }
         hideWork = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: w)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: w)
+    }
+
+    func hide() {
+        hideWork?.cancel()
+        panel.fadeOut()
     }
 }
 

@@ -5,7 +5,8 @@ import AudioToolbox
 // MARK: - Action strings
 //
 //  playPause, next, previous, mute, volumeUp, volumeDown, brightnessUp, brightnessDown
-//  missionControl, appWindows, showDesktop, screenshot, screenRecord, lockScreen, aiAnalyze, none
+//  missionControl, appWindows, showDesktop, screenshot, screenRecord, lockScreen, none
+//  aiAnalyze, aiReply, aiCode, nightMode, dayMode, tab:<1-9>
 //  open:<App name | /path | URL>      e.g. open:Notes, open:https://youtube.com
 //  openId:<bundle id>                 e.g. openId:com.google.Chrome (works wherever the app lives)
 //  keys:<combo>                       e.g. keys:cmd+shift+4, keys:left, keys:ctrl+right
@@ -35,7 +36,12 @@ enum Actions {
         case "showDesktop": run(missionControlPath, ["1"])
         case "screenshot": Keys.post("cmd+shift+4")
         case "screenRecord": open("/System/Applications/Utilities/Screenshot.app")   // recording toolbar
-        case "aiAnalyze": AIAnalyzer.shared.run()
+        case "aiAnalyze": AIAnalyzer.shared.run(.analyze)
+        case "aiReply": AIAnalyzer.shared.run(.reply)
+        case "aiCode": AIAnalyzer.shared.run(.code)
+        case "nightMode": Appearance.nightMode()
+        case "dayMode": Appearance.dayMode()
+        case "tab": if let n = Int(arg), (1...9).contains(n) { Tabs.jump(n) }
         case "lockScreen": Keys.post("ctrl+cmd+q")
         case "open": open(arg)
         case "openId": run("/usr/bin/open", ["-b", arg])
@@ -198,6 +204,20 @@ enum Brightness {
         var n: UInt32 = 0
         guard CGGetOnlineDisplayList(16, &ids, &n) == .success else { return nil }
         return ids.prefix(Int(n)).first { CGDisplayIsBuiltin($0) != 0 && CGDisplayIsAsleep($0) == 0 }
+    }
+
+    private static func current() -> Double? {
+        guard let get = getFn, let d = builtinDisplay() else { return nil }
+        var cur: Float = 0
+        return get(d, &cur) == 0 ? Double(cur) : nil
+    }
+
+    static func set(atMost v: Double) {
+        if let cur = current(), cur > v { adjust(by: v - cur) }
+    }
+
+    static func set(atLeast v: Double) {
+        if let cur = current(), cur < v { adjust(by: v - cur) }
     }
 
     @discardableResult

@@ -68,6 +68,45 @@ enum Groq {
         throw lastError
     }
 
+    /// Speech → text with Groq Whisper.
+    static func transcribe(_ audio: URL, model: String) async throws -> String {
+        let keys = Secrets.groqKeys()
+        guard !keys.isEmpty else { throw GroqError.noKeys }
+        let fileData = try Data(contentsOf: audio)
+        let boundary = "gz-\(UUID().uuidString)"
+        var body = Data()
+        func field(_ name: String, _ value: String) {
+            body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".data(using: .utf8)!)
+        }
+        field("model", model)
+        field("response_format", "json")
+        field("temperature", "0")
+        body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"question.m4a\"\r\nContent-Type: audio/m4a\r\n\r\n".data(using: .utf8)!)
+        body.append(fileData)
+        body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
+
+        var lastError: Error = GroqError.badResponse
+        for key in keys {
+            var req = URLRequest(url: URL(string: "https://api.groq.com/openai/v1/audio/transcriptions")!)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 60
+            req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+            req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+            req.httpBody = body
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            if code == 200, let text = json?["text"] as? String {
+                return text.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            let message = ((json?["error"] as? [String: Any])?["message"] as? String) ?? ""
+            lastError = GroqError.http(code, message)
+            if code == 401 || code == 429 || code >= 500 { continue }
+            throw lastError
+        }
+        throw lastError
+    }
+
     static func stripThinking(_ s: String) -> String {
         var out = s
         while let a = out.range(of: "<think>"), let b = out.range(of: "</think>", range: a.upperBound..<out.endIndex) {
@@ -79,8 +118,29 @@ enum Groq {
 
 // MARK: - Analyzer flow: screenshot → Qwen (read page) → answer model (summary / answers)
 
+enum AIMode {
+    case analyze  // summarize or answer what's on screen
+    case reply    // draft a reply to the email / chat on screen
+    case code     // explain + fix the code on screen
+    case voice    // answer a spoken question about the screen
+
+    var title: String {
+        switch self {
+        case .analyze: return "AI Analyzer"
+        case .reply: return "AI Reply"
+        case .code: return "AI Code Explainer"
+        case .voice: return "AI Voice"
+        }
+    }
+}
+
 final class AIAnalyzer: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     static let shared = AIAnalyzer()
+    private var mode: AIMode = .analyze
+    private let recorder = VoiceRecorder()
+    private var voiceShot: Data?
+    private var voiceScreen: NSScreen?
+    private var extraction: Task<String, Error>?
 
     private var panel: NSPanel?
     private var textView: NSTextView!
@@ -99,17 +159,40 @@ final class AIAnalyzer: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     formulas. Ignore menu bars, docks, browser chrome and ads. Output clean markdown only, no commentary.
     """
 
-    private let answerPrompt = """
-    You are a screen assistant. You get the content of the page the user is looking at.
-    • If it contains questions, problems, quizzes, MCQs, exercises or code to fix: solve them. For each, \
-    give the final answer first (bold), then a short explanation.
-    • Otherwise: give a concise summary (2–3 sentence overview + key points as bullets).
-    Be direct and compact. Use simple markdown (bold, bullets, `code`).
-    """
+    private var answerPrompt: String {
+        switch mode {
+        case .analyze: return """
+            You are a screen assistant. You get the content of the page the user is looking at.
+            • If it contains questions, problems, quizzes, MCQs, exercises or code to fix: solve them. For each, \
+            give the final answer first (bold), then a short explanation.
+            • Otherwise: give a concise summary (2–3 sentence overview + key points as bullets).
+            Be direct and compact. Use simple markdown (bold, bullets, `code`).
+            """
+        case .reply: return """
+            The page content is an email or chat conversation the user received. Write the reply the user \
+            should send to the most recent message addressed to them. Match the language, tone and formality \
+            of the conversation; be natural, concise and specific. Output ONLY the reply text — no subject line, \
+            no quotes, no explanations, no placeholders unless a detail is truly unknown.
+            """
+        case .code: return """
+            You are a senior engineer. The page content contains code.
+            1. **What it does** — 2–4 sentences.
+            2. **Bugs / problems** — each with the line, why it's wrong, and the fixed code.
+            3. **Improvements** — short bullets (only if useful).
+            If there's an error message on screen, explain the cause and the fix first. Use markdown and `code`.
+            """
+        case .voice: return """
+            You are a screen assistant. The user asked a question out loud while looking at the page below. \
+            Answer the question directly and briefly; use the page content when it's relevant, otherwise \
+            answer from general knowledge. Simple markdown only.
+            """
+        }
+    }
 
-    func run() {
+    func run(_ newMode: AIMode = .analyze) {
         guard !busy else { return }
         busy = true
+        mode = newMode
         let screen = OverlayPanel.activeScreen()
         // Let the button strip / HUD fade out so they aren't in the shot.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
@@ -128,24 +211,100 @@ final class AIAnalyzer: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 
     private func analyze(_ jpeg: Data) async {
         do {
-            let dataURL = "data:image/jpeg;base64," + jpeg.base64EncodedString()
-            let content = try await Groq.chat(
-                model: cfg.aiVisionModel,
-                messages: [["role": "user", "content": [
-                    ["type": "text", "text": extractPrompt],
-                    ["type": "image_url", "image_url": ["url": dataURL]],
-                ]]],
-                extra: ["max_completion_tokens": 4096], preferKey: 0)
+            let content = try await extract(jpeg)
             pageContent = content
             Log.info("AI: extracted \(content.count) chars")
-            await MainActor.run { self.setStatus("Thinking…") }
+            await MainActor.run { self.setStatus(self.mode == .reply ? "Writing a reply…" : "Thinking…") }
             let answer = try await answer(question: nil)
             await MainActor.run {
                 self.append("\(answer)")
                 self.finish(error: nil)
+                if self.mode == .reply {
+                    // The reply is ready to paste.
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(answer, forType: .string)
+                    self.setStatusText("Reply copied — click in the reply box and press ⌘V")
+                }
             }
         } catch {
             await MainActor.run { self.finish(error: error.localizedDescription) }
+        }
+    }
+
+    private func extract(_ jpeg: Data) async throws -> String {
+        let dataURL = "data:image/jpeg;base64," + jpeg.base64EncodedString()
+        return try await Groq.chat(
+            model: cfg.aiVisionModel,
+            messages: [["role": "user", "content": [
+                ["type": "text", "text": extractPrompt],
+                ["type": "image_url", "image_url": ["url": dataURL]],
+            ]]],
+            extra: ["max_completion_tokens": 4096], preferKey: 0)
+    }
+
+    // MARK: voice question (hold a corner, speak, lift)
+
+    /// Finger went down and held: grab the screen now and start listening.
+    func beginVoice() {
+        guard !busy else { return }
+        let screen = OverlayPanel.activeScreen()
+        voiceScreen = screen
+        voiceShot = captureScreen(screen)
+        // Read the page while the user is still talking.
+        if let shot = voiceShot {
+            extraction = Task { try await self.extract(shot) }
+        } else {
+            extraction = nil
+        }
+        recorder.start { ok, message in
+            if ok {
+                HUD.shared.show(symbol: "mic.fill", text: "Listening… lift to ask", sticky: true)
+            } else {
+                HUD.shared.show(symbol: "mic.slash.fill", text: message)
+                self.extraction?.cancel()
+            }
+        }
+    }
+
+    func cancelVoice() {
+        recorder.stop(discard: true)
+        extraction?.cancel()
+        extraction = nil
+        HUD.shared.show(symbol: "mic.slash", text: "Cancelled")
+    }
+
+    /// Finger lifted: transcribe the question, then answer it with the screen as context.
+    func endVoice() {
+        guard let audio = recorder.stop(discard: false) else { HUD.shared.hide(); return }
+        guard !busy else { return }
+        busy = true
+        mode = .voice
+        HUD.shared.hide()
+        showWindow(on: voiceScreen ?? OverlayPanel.activeScreen())
+        transcript = ""
+        setText("")
+        setStatus("Transcribing…")
+        let pending = extraction
+        extraction = nil
+        Task {
+            do {
+                let question = try await Groq.transcribe(audio, model: self.cfg.aiSpeechModel)
+                try? FileManager.default.removeItem(at: audio)
+                guard question.count > 1 else {
+                    await MainActor.run { self.finish(error: "Didn't catch that — hold the corner and speak a bit longer.") }
+                    return
+                }
+                Log.info("AI voice: \(question.count) chars")
+                await MainActor.run {
+                    self.append("**You:** \(question)\n\n")
+                    self.setStatus("Thinking…")
+                }
+                self.pageContent = (try? await pending?.value) ?? ""
+                let a = try await self.answer(question: question)
+                await MainActor.run { self.append(a); self.finish(error: nil) }
+            } catch {
+                await MainActor.run { self.finish(error: error.localizedDescription) }
+            }
         }
     }
 
@@ -195,6 +354,7 @@ final class AIAnalyzer: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         guard let panel = panel else { return }
         let vf = screen.visibleFrame
         panel.setFrame(NSRect(x: vf.maxX - 500, y: vf.maxY - 640, width: 480, height: 620), display: true)
+        panel.title = mode.title
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(field)
@@ -307,7 +467,7 @@ final class AIAnalyzer: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     @objc private func rescan() {
         guard !busy else { return }
         panel?.orderOut(nil)
-        run()
+        run(mode == .voice ? .analyze : mode)
     }
 
     // MARK: text helpers

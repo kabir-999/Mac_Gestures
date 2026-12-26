@@ -53,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ note: Notification) {
         ConfigStore.load()
         setupMenu()
+        ClipboardHistory.shared.start()
 
         gTouchHandler = { device, touches in engine.process(device: device, touches: touches) }
         if Multitouch.shared.isAvailable {
