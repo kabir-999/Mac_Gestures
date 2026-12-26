@@ -11,6 +11,10 @@ private let tapCallback: CGEventTapCallBack = { _, type, event, _ in
         if let tap = eventTap { CGEvent.tapEnable(tap: tap, enable: true) }
         return Unmanaged.passUnretained(event)
     }
+    if type == .keyDown {
+        engine.noteKeyPress()   // only for palm rejection; keys never trigger gestures
+        return Unmanaged.passUnretained(event)
+    }
     if engine.shouldSuppress(eventType: type.rawValue, location: event.location) { return nil }
     return Unmanaged.passUnretained(event)
 }
@@ -22,6 +26,7 @@ func installEventTap() -> Bool {
         CGEventType.leftMouseDown.rawValue, CGEventType.leftMouseUp.rawValue, CGEventType.leftMouseDragged.rawValue,
         CGEventType.rightMouseDown.rawValue, CGEventType.rightMouseUp.rawValue, CGEventType.rightMouseDragged.rawValue,
         CGEventType.scrollWheel.rawValue,
+        CGEventType.keyDown.rawValue,
         29, // NSEventTypeGesture (pinch/rotate/smart-zoom while gesturing)
     ]
     let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << CGEventMask($1)) }

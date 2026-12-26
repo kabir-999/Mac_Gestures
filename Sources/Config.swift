@@ -26,6 +26,15 @@ struct Config {
     var topBand = 0.13
     var bottomBand = 0.12
 
+    /// Palm rejection (direct mode): ignore touches starting this many seconds after a key press.
+    var typingGuard = 0.8
+    /// Edge slides must start moving within this many seconds of touching (rejects resting thumbs).
+    var edgeStartWindow = 0.5
+    /// Distance (fraction of trackpad) a finger must slide before an edge gesture starts.
+    var edgeActivateDistance = 0.06
+    /// Ignore contacts with an ellipse longer than this (palms). 0 = off. See log "axis" values.
+    var palmMaxAxis = 0.0
+
     /// How much level changes per full trackpad height of sliding (1.0 = full range).
     var volumeSensitivity = 1.4
     var brightnessSensitivity = 1.4
@@ -79,6 +88,7 @@ extension Config: Codable {
         case volumeSensitivity, brightnessSensitivity, scrubStep, scrubBackAction, scrubForwardAction
         case topTapAction, cornerTapAction, topButtons, shapes, shapeMinScore, shapeMinMargin
         case aiVisionModel, aiAnswerModel
+        case typingGuard, edgeStartWindow, edgeActivateDistance, palmMaxAxis
     }
 
     init(from decoder: Decoder) throws {
@@ -102,6 +112,10 @@ extension Config: Codable {
         shapeMinScore = v(.shapeMinScore, shapeMinScore)
         shapeMinMargin = v(.shapeMinMargin, shapeMinMargin)
         aiVisionModel = v(.aiVisionModel, aiVisionModel)
+        typingGuard = v(.typingGuard, typingGuard)
+        edgeStartWindow = v(.edgeStartWindow, edgeStartWindow)
+        edgeActivateDistance = v(.edgeActivateDistance, edgeActivateDistance)
+        palmMaxAxis = v(.palmMaxAxis, palmMaxAxis)
         aiAnswerModel = v(.aiAnswerModel, aiAnswerModel)
     }
 }

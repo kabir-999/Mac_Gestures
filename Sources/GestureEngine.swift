@@ -19,6 +19,8 @@ final class GestureEngine {
     private var start = CGPoint.zero
     private var last = CGPoint.zero
     private var startTime = 0.0
+    private var startSize = 0.0
+    private var startAxis = 0.0
     private var accum = 0.0
     private var scrubCount = 0
     private var path: [CGPoint] = []
@@ -32,6 +34,10 @@ final class GestureEngine {
     private var clickSeen = false
     /// Direct mode: time of the last single tap in the top area (play/pause needs a double tap).
     private var lastTopTap = 0.0
+    /// Last time a key was typed (palm rejection while typing).
+    private var lastKeyTime = 0.0
+    /// Last trackpad frame time (to detect frames that stopped arriving).
+    private var lastFrameTime = 0.0
 
     private var cfg: Config { ConfigStore.current }
     private let moveThreshold = 0.035
@@ -73,8 +79,18 @@ final class GestureEngine {
 
     // MARK: frames
 
+    /// Called for every key press (from the event tap). Only used to ignore palms while typing.
+    func noteKeyPress() { lastKeyTime = CACurrentMediaTime() }
+
     func process(device dev: UInt, touches: [Touch]) {
         let now = CACurrentMediaTime()
+        defer { lastFrameTime = now }
+        // Frames stopped for a while (sleep, device hiccup): drop the gesture without acting.
+        if mode != .idle && now - lastFrameTime > 0.3 {
+            cancel()
+            mode = touches.isEmpty ? .idle : .waitLift
+            return
+        }
         if !enabled {
             if mode != .idle { cancel() }
             mode = .idle
@@ -88,7 +104,18 @@ final class GestureEngine {
             device = dev
             if !gestureKeyActive() { mode = .waitLift; return }
             if touches.count > 1 { mode = .passthrough; return }
+            // Palm rejection: ignore touches that land while you're typing, and very large contacts.
+            if direct && now - lastKeyTime < cfg.typingGuard {
+                Log.info("Ignored touch: typing")
+                mode = .waitLift; return
+            }
+            if direct && cfg.palmMaxAxis > 0 && t.majorAxis > cfg.palmMaxAxis {
+                Log.info(String(format: "Ignored touch: palm (axis %.1f)", t.majorAxis))
+                mode = .waitLift; return
+            }
             trackID = t.id
+            startSize = t.size
+            startAxis = t.majorAxis
             start = CGPoint(x: t.x, y: t.y)
             last = start
             startTime = now
@@ -138,6 +165,10 @@ final class GestureEngine {
                 // Give a second finger time to land (two-finger scroll etc.).
                 guard now - startTime > 0.05 else { return }
                 if clickSeen { mode = .passthrough; return }   // click-and-drag
+                // A finger that rested a while before moving is a resting thumb/palm, not a swipe.
+                if now - startTime > cfg.edgeStartWindow { mode = .passthrough; return }
+                // Edge slides need a clearly deliberate distance.
+                guard hypot(dx, dy) > cfg.edgeActivateDistance else { return }
             }
             let vertical = direct ? abs(dy) > abs(dx) * 1.3 : abs(dy) > abs(dx)
             let horizontal = direct ? abs(dx) > abs(dy) * 1.3 : !vertical
@@ -157,7 +188,8 @@ final class GestureEngine {
             } else {
                 mode = .shape
             }
-            Log.info("Gesture: \(mode.rawValue)")
+            Log.info(String(format: "Gesture: %@ (start %.2f,%.2f size %.2f axis %.1f)",
+                            mode.rawValue, start.x, start.y, startSize, startAxis))
             last = start
         }
 

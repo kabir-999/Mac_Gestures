@@ -6,6 +6,8 @@ struct Touch {
     let id: Int32
     let x: Double
     let y: Double
+    let size: Double      // contact size (palms are big)
+    let majorAxis: Double // contact ellipse length
 }
 
 /// Called on the main thread with (deviceID, fingers currently touching).
@@ -25,6 +27,8 @@ private let kOffIdentifier = 16
 private let kOffState = 20
 private let kOffNormX = 32
 private let kOffNormY = 36
+private let kOffSize = 48
+private let kOffMajor = 60
 
 private let mtCallback: MTContactCallback = { device, data, count, _, _ in
     var touches: [Touch] = []
@@ -32,12 +36,15 @@ private let mtCallback: MTContactCallback = { device, data, count, _, _ in
         for i in 0..<Int(count) {
             let f = data + i * kFingerStride
             let state = f.load(fromByteOffset: kOffState, as: Int32.self)
-            // 3 = making touch, 4 = touching. Hover / breaking / lingering are ignored.
-            guard state == 3 || state == 4 else { continue }
+            // 4 = firmly touching. Hovering / just-landing / lifting / lingering are ignored,
+            // so a finger hovering or barely grazing the surface can't start anything.
+            guard state == 4 else { continue }
             touches.append(Touch(
                 id: f.load(fromByteOffset: kOffIdentifier, as: Int32.self),
                 x: Double(f.load(fromByteOffset: kOffNormX, as: Float.self)),
-                y: Double(f.load(fromByteOffset: kOffNormY, as: Float.self))))
+                y: Double(f.load(fromByteOffset: kOffNormY, as: Float.self)),
+                size: Double(f.load(fromByteOffset: kOffSize, as: Float.self)),
+                majorAxis: Double(f.load(fromByteOffset: kOffMajor, as: Float.self))))
         }
     }
     let dev = UInt(bitPattern: device)
