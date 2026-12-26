@@ -75,6 +75,17 @@ final class GestureEngine {
     private func isBottom(_ p: CGPoint) -> Bool { p.y < cfg.bottomBand }
     /// Press-and-hold drawing only starts in the middle of the trackpad.
     private func isMiddle(_ p: CGPoint) -> Bool { p.x > 0.22 && p.x < 0.78 && p.y > 0.22 && p.y < 0.78 }
+    /// Has the finger drifted clearly out of the edge its gesture belongs to?
+    private func leftItsEdge(_ p: CGPoint) -> Bool {
+        let slack = cfg.edgeWidth * 1.8
+        switch mode {
+        case .volume: return p.x < 1 - slack
+        case .brightness: return p.x > slack
+        case .scrub: return p.y > cfg.bottomBand * 1.8
+        default: return false
+        }
+    }
+
     private func isCorner(_ p: CGPoint) -> Bool { (isLeftEdge(p) || isRightEdge(p)) && (isTop(p) || isBottom(p)) }
 
     // MARK: frames
@@ -141,7 +152,21 @@ final class GestureEngine {
                 mode = touches.isEmpty ? .idle : .waitLift
                 return
             }
-            if mode == .pending && touches.count > 1 { mode = .passthrough; return }
+            if touches.count > 1 {
+                // A second finger = scrolling/zooming, never an edge gesture. Stop right away.
+                if mode == .pending || (direct && [.volume, .brightness, .scrub].contains(mode)) {
+                    cancel()
+                    mode = .passthrough
+                    return
+                }
+            }
+            // Direct mode: an edge slide that wanders away from its edge is cursor movement; stop.
+            if direct && leftItsEdge(CGPoint(x: t.x, y: t.y)) {
+                Log.info("Gesture \(mode.rawValue) stopped: left the edge")
+                cancel()
+                mode = .passthrough
+                return
+            }
             update(CGPoint(x: t.x, y: t.y), now: now)
         }
     }
@@ -163,12 +188,26 @@ final class GestureEngine {
             guard moved else { return }
             if direct {
                 // Give a second finger time to land (two-finger scroll etc.).
-                guard now - startTime > 0.05 else { return }
+                guard now - startTime > 0.12 else { return }
                 if clickSeen { mode = .passthrough; return }   // click-and-drag
                 // A finger that rested a while before moving is a resting thumb/palm, not a swipe.
                 if now - startTime > cfg.edgeStartWindow { mode = .passthrough; return }
-                // Edge slides need a clearly deliberate distance.
-                guard hypot(dx, dy) > cfg.edgeActivateDistance else { return }
+                // Edge slides need a clearly deliberate, straight slide along the edge,
+                // while staying inside the edge zone.
+                let alongY = abs(p.y - start.y), alongX = abs(p.x - start.x)
+                let sideEdge = isRightEdge(start) || isLeftEdge(start)
+                let bandEdge = isTop(start) || isBottom(start)
+                if sideEdge && alongY > alongX * 1.6 {
+                    guard alongY > cfg.edgeActivateDistance else { return }
+                    guard alongX < alongY * 0.35, isRightEdge(p) == isRightEdge(start), isLeftEdge(p) == isLeftEdge(start) else {
+                        mode = .passthrough; return
+                    }
+                } else if bandEdge && alongX > alongY * 1.6 {
+                    guard alongX > cfg.edgeActivateDistance else { return }
+                    guard alongY < alongX * 0.35 else { mode = .passthrough; return }
+                } else {
+                    mode = .passthrough; return   // anything else is ordinary cursor movement
+                }
             }
             let vertical = direct ? abs(dy) > abs(dx) * 1.3 : abs(dy) > abs(dx)
             let horizontal = direct ? abs(dx) > abs(dy) * 1.3 : !vertical

@@ -2,10 +2,20 @@ import Foundation
 import CoreGraphics
 
 enum Log {
+    private static let url = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Logs/GestureZones.log")
+    private static let handle: FileHandle? = {
+        if !FileManager.default.fileExists(atPath: url.path) {
+            FileManager.default.createFile(atPath: url.path, contents: nil)
+        }
+        let h = try? FileHandle(forWritingTo: url)
+        h?.seekToEndOfFile()
+        return h
+    }()
+
     static func info(_ s: String) {
         let ts = ISO8601DateFormatter().string(from: Date())
-        print("[\(ts)] \(s)")
-        fflush(stdout)
+        if let data = "[\(ts)] \(s)\n".data(using: .utf8) { handle?.write(data) }
     }
 }
 
@@ -22,7 +32,7 @@ struct Config {
     var suppressCursor = true
 
     /// Zone sizes as a fraction of the trackpad (0...1).
-    var edgeWidth = 0.10
+    var edgeWidth = 0.08
     var topBand = 0.13
     var bottomBand = 0.12
 
@@ -31,7 +41,7 @@ struct Config {
     /// Edge slides must start moving within this many seconds of touching (rejects resting thumbs).
     var edgeStartWindow = 0.5
     /// Distance (fraction of trackpad) a finger must slide before an edge gesture starts.
-    var edgeActivateDistance = 0.06
+    var edgeActivateDistance = 0.07
     /// Ignore contacts with an ellipse longer than this (palms). 0 = off. See log "axis" values.
     var palmMaxAxis = 0.0
 

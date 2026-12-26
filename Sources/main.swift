@@ -174,6 +174,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 }
 
+// If macOS (e.g. "Quit & Reopen" after a permission prompt) or Finder launched us directly,
+// hand over to the LaunchAgent instead, so there's exactly one, auto-restarting copy.
+let agentLabel = "com.gesturezones.agent"
+let agentPlist = FileManager.default.homeDirectoryForCurrentUser
+    .appendingPathComponent("Library/LaunchAgents/\(agentLabel).plist")
+if ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] != agentLabel,
+   FileManager.default.fileExists(atPath: agentPlist.path) {
+    let uid = getuid()
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+    p.arguments = ["kickstart", "gui/\(uid)/\(agentLabel)"]   // no-op if already running
+    try? p.run()
+    p.waitUntilExit()
+    if p.terminationStatus == 0 { exit(0) }
+    // Agent not loaded: load it.
+    let b = Process()
+    b.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+    b.arguments = ["bootstrap", "gui/\(uid)", agentPlist.path]
+    try? b.run()
+    b.waitUntilExit()
+    if b.terminationStatus == 0 { exit(0) }
+    // Couldn't hand over: just run here.
+}
+
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate

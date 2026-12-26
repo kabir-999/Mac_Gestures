@@ -8,7 +8,7 @@ cd "$(dirname "$0")"
 LABEL=com.gesturezones.agent
 DEST="$HOME/Applications/GestureZones.app"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
-LOG="$HOME/Library/Logs/GestureZones.log"
+LOG="$HOME/Library/Logs/GestureZones-crash.log"
 UID_NUM=$(id -u)
 
 # Stop the running copy, if any.
