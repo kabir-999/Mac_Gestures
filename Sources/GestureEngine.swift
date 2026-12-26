@@ -45,6 +45,18 @@ final class GestureEngine {
     private var fidgetCandidate: (time: Double, center: CGPoint)?
     private var fidgetAngles: [Int32: Double] = [:]
     private var clipItems: [String] = []
+    /// Teaching mode: the shape being taught and how many samples are done.
+    private var teaching: (name: String, label: String, done: Int)?
+
+    func startTeaching(_ name: String, label: String) {
+        teaching = (name, label, 0)
+        HUD.shared.show(symbol: "graduationcap.fill", text: "Teach \(label): hold in the middle, draw it (1/\(PersonalShapes.perShape))", sticky: true)
+    }
+
+    func stopTeaching() {
+        teaching = nil
+        HUD.shared.hide()
+    }
 
     private var cfg: Config { ConfigStore.current }
     private let moveThreshold = 0.035
@@ -363,6 +375,26 @@ final class GestureEngine {
             suppressUntil = now + 0.5
         case .shape:
             suppressUntil = now + 0.5
+            if var t = teaching {
+                // Teaching: save this drawing as an example of the shape instead of running anything.
+                let xs = path.map(\.x), ys = path.map(\.y)
+                let big = (xs.max()! - xs.min()!) * 1.6 > 0.12 || (ys.max()! - ys.min()!) > 0.12
+                guard path.count >= 6, big else {
+                    InkTrail.shared.end(label: "Too small — draw it bigger", success: false)
+                    break
+                }
+                PersonalShapes.add(t.name, path)
+                t.done += 1
+                teaching = t
+                InkTrail.shared.end(label: "Got it \(t.done)/\(PersonalShapes.perShape)", success: true)
+                if t.done >= PersonalShapes.perShape {
+                    teaching = nil
+                    HUD.shared.show(symbol: "checkmark.seal.fill", text: "Learned \(t.label) ✓")
+                } else {
+                    HUD.shared.show(symbol: "graduationcap.fill", text: "Teach \(t.label): draw it again (\(t.done + 1)/\(PersonalShapes.perShape))", sticky: true)
+                }
+                break
+            }
             guard let m = Shapes.recognize(path) else {
                 InkTrail.shared.end(label: nil, success: false)
                 break

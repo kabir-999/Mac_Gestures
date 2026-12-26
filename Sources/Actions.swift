@@ -6,7 +6,7 @@ import AudioToolbox
 //
 //  playPause, next, previous, mute, volumeUp, volumeDown, brightnessUp, brightnessDown
 //  missionControl, appWindows, showDesktop, screenshot, screenRecord, lockScreen, none
-//  aiAnalyze, aiReply, aiCode, nightMode, dayMode, tab:<1-9>
+//  aiAnalyze, aiReply, aiCode, nightMode, dayMode, tab:<1-9>, app:<1-9> (1 = current app, 2 = previous…)
 //  open:<App name | /path | URL>      e.g. open:Notes, open:https://youtube.com
 //  openId:<bundle id>                 e.g. openId:com.google.Chrome (works wherever the app lives)
 //  keys:<combo>                       e.g. keys:cmd+shift+4, keys:left, keys:ctrl+right
@@ -42,6 +42,7 @@ enum Actions {
         case "nightMode": Appearance.nightMode()
         case "dayMode": Appearance.dayMode()
         case "tab": if let n = Int(arg), (1...9).contains(n) { Tabs.jump(n) }
+        case "app": if let n = Int(arg), (1...9).contains(n) { AppSwitcher.shared.switchTo(n) }
         case "lockScreen": Keys.post("ctrl+cmd+q")
         case "open": open(arg)
         case "openId": run("/usr/bin/open", ["-b", arg])

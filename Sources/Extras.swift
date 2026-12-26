@@ -335,3 +335,96 @@ enum Tabs {
         HUD.shared.show(symbol: "square.on.square", text: "Tab \(n)")
     }
 }
+
+// MARK: - Switch apps by recency (1 = current app, 2 = the one before, …) like ⌘Tab
+
+final class AppSwitcher {
+    static let shared = AppSwitcher()
+    private var order: [pid_t] = []
+
+    func start() {
+        let ws = NSWorkspace.shared
+        if let front = ws.frontmostApplication { order = [front.processIdentifier] }
+        for app in ws.runningApplications where app.activationPolicy == .regular && !order.contains(app.processIdentifier) {
+            order.append(app.processIdentifier)
+        }
+        ws.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  app.activationPolicy == .regular else { return }
+            self?.order.removeAll { $0 == app.processIdentifier }
+            self?.order.insert(app.processIdentifier, at: 0)
+        }
+        ws.notificationCenter.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+            self?.order.removeAll { $0 == app.processIdentifier }
+        }
+    }
+
+    func switchTo(_ n: Int) {
+        let me = ProcessInfo.processInfo.processIdentifier
+        let apps = order.compactMap { NSRunningApplication(processIdentifier: $0) }
+            .filter { !$0.isTerminated && $0.activationPolicy == .regular && $0.processIdentifier != me }
+        guard n >= 1, n <= apps.count else {
+            HUD.shared.show(symbol: "square.stack.3d.up.slash", text: "No app #\(n) open")
+            return
+        }
+        let app = apps[n - 1]
+        let name = app.localizedName ?? "App"
+        if let id = app.bundleIdentifier {
+            Actions.run("/usr/bin/open", ["-b", id])   // brings it (and its windows) to the front
+        } else {
+            app.activate()
+        }
+        HUD.shared.show(symbol: "square.stack.3d.up.fill", text: "\(n) → \(name)")
+    }
+}
+
+// MARK: - Your own handwriting (taught shapes, saved on this Mac)
+
+enum PersonalShapes {
+    private static var url: URL { ConfigStore.directory.appendingPathComponent("my-shapes.json") }
+    private(set) static var samples: [String: [[[Double]]]] = [:]   // shape → strokes → [x, y]
+    static let perShape = 5
+
+    static func load() {
+        if let data = try? Data(contentsOf: url),
+           let s = try? JSONDecoder().decode([String: [[[Double]]]].self, from: data) {
+            samples = s
+        }
+        apply()
+    }
+
+    static func add(_ name: String, _ points: [CGPoint]) {
+        var list = samples[name] ?? []
+        list.append(points.map { p -> [Double] in
+            let x: Double = (Double(p.x) * 1000).rounded() / 1000
+            let y: Double = (Double(p.y) * 1000).rounded() / 1000
+            return [x, y]
+        })
+        if list.count > 8 { list.removeFirst(list.count - 8) }   // keep the latest few
+        samples[name] = list
+        save()
+        apply()
+    }
+
+    static func forget(_ name: String? = nil) {
+        if let n = name { samples[n] = nil } else { samples = [:] }
+        save()
+        apply()
+    }
+
+    static func count(_ name: String) -> Int { samples[name]?.count ?? 0 }
+
+    private static func save() {
+        try? FileManager.default.createDirectory(at: ConfigStore.directory, withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(samples) { try? data.write(to: url) }
+    }
+
+    private static func apply() {
+        var items: [(name: String, points: [CGPoint])] = []
+        for (name, strokes) in samples {
+            for s in strokes { items.append((name, s.compactMap { $0.count == 2 ? CGPoint(x: $0[0], y: $0[1]) : nil })) }
+        }
+        Shapes.setPersonal(items)
+    }
+}

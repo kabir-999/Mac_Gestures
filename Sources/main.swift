@@ -49,11 +49,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var permissionItem: NSMenuItem!
     private var statusLine: NSMenuItem!
     private var permissionTimer: Timer?
+    private var teachMenu: NSMenu!
+    /// Shapes you can teach: (internal name, what to show).
+    private let teachable: [(String, String)] = [
+        ("c", "C"), ("s", "S"), ("triangle", "Triangle"), ("circle", "Circle"), ("w", "W"), ("p", "P"),
+        ("a", "small a"), ("envelope", "Envelope ✉️"), ("b", "B"), ("d", "D"), ("l", "L"),
+        ("swipeDown", "1"), ("2", "2"), ("3", "3"), ("4", "4"), ("5", "5"), ("6", "6"), ("7", "7"), ("8", "8"), ("9", "9"),
+    ]
 
     func applicationDidFinishLaunching(_ note: Notification) {
         ConfigStore.load()
         setupMenu()
         ClipboardHistory.shared.start()
+        AppSwitcher.shared.start()
+        PersonalShapes.load()
 
         gTouchHandler = { device, touches in engine.process(device: device, touches: touches) }
         if Multitouch.shared.isAvailable {
@@ -113,6 +122,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         enabledItem = NSMenuItem(title: "Enabled", action: #selector(toggleEnabled), keyEquivalent: "e")
         menu.addItem(enabledItem)
+        let teach = NSMenuItem(title: "Teach My Handwriting", action: nil, keyEquivalent: "")
+        teachMenu = NSMenu()
+        teach.submenu = teachMenu
+        menu.addItem(teach)
         menu.addItem(NSMenuItem(title: "Edit Settings…", action: #selector(editSettings), keyEquivalent: ","))
         menu.addItem(NSMenuItem(title: "Reload Settings", action: #selector(reloadSettings), keyEquivalent: "r"))
         menu.addItem(NSMenuItem(title: "Restart Trackpad Listener", action: #selector(restartTouch), keyEquivalent: ""))
@@ -124,7 +137,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refreshMenu()
     }
 
-    func menuWillOpen(_ menu: NSMenu) { refreshMenu() }
+    func menuWillOpen(_ menu: NSMenu) {
+        refreshMenu()
+        rebuildTeachMenu()
+    }
+
+    private func rebuildTeachMenu() {
+        teachMenu.removeAllItems()
+        let info = NSMenuItem(title: "Draw a shape 5 times your way, so it's always recognized", action: nil, keyEquivalent: "")
+        info.isEnabled = false
+        teachMenu.addItem(info)
+        teachMenu.addItem(.separator())
+        for (i, (name, label)) in teachable.enumerated() {
+            let n = PersonalShapes.count(name)
+            let item = NSMenuItem(title: n > 0 ? "\(label)  ✓ learned" : label, action: #selector(teachShape(_:)), keyEquivalent: "")
+            item.tag = i
+            item.target = self
+            teachMenu.addItem(item)
+        }
+        teachMenu.addItem(.separator())
+        let stop = NSMenuItem(title: "Stop Teaching", action: #selector(stopTeaching), keyEquivalent: "")
+        stop.target = self
+        teachMenu.addItem(stop)
+        let forget = NSMenuItem(title: "Forget My Handwriting", action: #selector(forgetHandwriting), keyEquivalent: "")
+        forget.target = self
+        teachMenu.addItem(forget)
+    }
+
+    @objc private func teachShape(_ sender: NSMenuItem) {
+        let (name, label) = teachable[sender.tag]
+        PersonalShapes.forget(name)   // start fresh for this shape
+        engine.startTeaching(name, label: label)
+    }
+
+    @objc private func stopTeaching() { engine.stopTeaching() }
+
+    @objc private func forgetHandwriting() {
+        PersonalShapes.forget()
+        HUD.shared.show(symbol: "trash", text: "Forgot your handwriting")
+    }
 
     private func refreshMenu() {
         guard statusLine != nil else { return }

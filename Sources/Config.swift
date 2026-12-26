@@ -76,14 +76,14 @@ struct Config {
         "p": "openId:com.microsoft.Powerpoint",
         "a": "openId:com.google.antigravity-ide",
         "envelope": "aiReply",
-        "brace": "aiCode",
-        "moon": "nightMode",
-        "star": "dayMode",
-        "swipeDown": "tab:1", "2": "tab:2", "3": "tab:3", "4": "tab:4", "5": "tab:5",
-        "6": "tab:6", "7": "tab:7", "8": "tab:8", "9": "tab:9",
+        "b": "aiCode",
+        "d": "nightMode",
+        "l": "dayMode",
+        "swipeDown": "app:1", "2": "app:2", "3": "app:3", "4": "app:4", "5": "app:5",
+        "6": "app:6", "7": "app:7", "8": "app:8", "9": "app:9",
     ]
     /// 0...1, how closely a drawing must match a shape.
-    var shapeMinScore = 0.82
+    var shapeMinScore = 0.80
     /// How much better the best shape must be than the runner-up (rejects ambiguous drawings).
     var shapeMinMargin = 0.05
 
