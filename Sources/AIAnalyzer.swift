@@ -153,7 +153,27 @@ final class AIAnalyzer: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 
     private var cfg: Config { ConfigStore.current }
 
-    private let extractPrompt = """
+    private var extractPrompt: String { mode == .reply ? replyExtractPrompt : pageExtractPrompt }
+
+    /// For replies: read ONLY the conversation that is open, never the chat list / inbox sidebar.
+    private let replyExtractPrompt = """
+    This is a screenshot of a chat or email app (WhatsApp, Telegram, Slack, Gmail, Outlook, Messages…). \
+    It usually has a LIST of chats/emails on the left (with names and short previews) and ONE OPEN \
+    conversation in the main pane.
+    1. Find the OPEN conversation: it is the large pane whose header shows the contact / group / subject \
+    (in the list it is the highlighted row). Its name is in that header, NOT in the list.
+    2. COMPLETELY IGNORE the chat list / inbox sidebar and its previews — those are other conversations.
+    3. Transcribe the open conversation's messages in order, oldest to newest. Messages aligned right or \
+    in coloured/green bubbles are from the USER ("Me"); messages aligned left are from the other side.
+    Output exactly this format and nothing else:
+    OPEN CONVERSATION: <name from the header>
+    TYPE: <person | group | business/automated | email>
+    MESSAGES:
+    <sender>: <text>
+    ...
+    """
+
+    private let pageExtractPrompt = """
     This is a screenshot of the user's screen. Extract ALL meaningful content of the main page/document \
     exactly as written: headings, paragraphs, questions with every answer option, code, tables, numbers, \
     formulas. Ignore menu bars, docks, browser chrome and ads. Output clean markdown only, no commentary.
@@ -169,10 +189,14 @@ final class AIAnalyzer: NSObject, NSWindowDelegate, NSTextFieldDelegate {
             Be direct and compact. Use simple markdown (bold, bullets, `code`).
             """
         case .reply: return """
-            The page content is an email or chat conversation the user received. Write the reply the user \
-            should send to the most recent message addressed to them. Match the language, tone and formality \
-            of the conversation; be natural, concise and specific. Output ONLY the reply text — no subject line, \
-            no quotes, no explanations, no placeholders unless a detail is truly unknown.
+            You get the transcript of the ONE conversation the user has open (its name is after \
+            "OPEN CONVERSATION"). Write the reply the user should send IN THAT CONVERSATION, to its most \
+            recent message(s) from the other side. Address only that contact/sender — never mention any other \
+            person or chat. If it is a business/automated message (order updates, feedback requests, OTPs), \
+            write a short fitting reply for that sender (e.g. brief feedback or a thank-you). Match the \
+            language, tone and formality of the conversation; be natural, concise and specific. Output ONLY \
+            the reply text — no subject line, no quotes, no explanations, no placeholders unless a detail is \
+            truly unknown.
             """
         case .code: return """
             You are a senior engineer. The page content contains code.
@@ -194,6 +218,8 @@ final class AIAnalyzer: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         busy = true
         mode = newMode
         let screen = OverlayPanel.activeScreen()
+        // Hide our own AI window so an old answer isn't read as part of the page.
+        panel?.orderOut(nil)
         // Let the button strip / HUD fade out so they aren't in the shot.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
             let shot = self.captureScreen(screen)
