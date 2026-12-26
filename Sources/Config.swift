@@ -1,0 +1,135 @@
+import Foundation
+import CoreGraphics
+
+enum Log {
+    static func info(_ s: String) {
+        let ts = ISO8601DateFormatter().string(from: Date())
+        print("[\(ts)] \(s)")
+        fflush(stdout)
+    }
+}
+
+struct ButtonSpec: Codable {
+    var label: String
+    var icon: String?
+    var action: String
+}
+
+struct Config {
+    /// "none" (gestures work directly), or hold "command", "option", "control", "shift", "fn"
+    var modifier = "none"
+    /// Freeze the cursor / swallow clicks while the modifier is held and you're gesturing.
+    var suppressCursor = true
+
+    /// Zone sizes as a fraction of the trackpad (0...1).
+    var edgeWidth = 0.10
+    var topBand = 0.13
+    var bottomBand = 0.12
+
+    /// How much level changes per full trackpad height of sliding (1.0 = full range).
+    var volumeSensitivity = 1.4
+    var brightnessSensitivity = 1.4
+
+    /// Fraction of trackpad width per scrub step on the bottom edge.
+    var scrubStep = 0.06
+    var scrubBackAction = "keys:left"
+    var scrubForwardAction = "keys:right"
+
+    var topTapAction = "playPause"
+    var cornerTapAction = "mute"
+
+    var topButtons: [ButtonSpec] = [
+        ButtonSpec(label: "Screenshot", icon: "camera.viewfinder", action: "screenshot"),
+        ButtonSpec(label: "Desktop", icon: "menubar.dock.rectangle", action: "showDesktop"),
+        ButtonSpec(label: "Play/Pause", icon: "playpause.fill", action: "playPause"),
+        ButtonSpec(label: "AI Analyze", icon: "sparkles", action: "aiAnalyze"),
+    ]
+
+    /// Shape name → action. Shapes: circle, c, s, triangle, square, check, caret, z,
+    /// swipeUp, swipeDown, swipeLeft, swipeRight
+    var shapes: [String: String] = [
+        "c": "openId:com.apple.calculator",
+        "s": "openId:com.spotify.client",
+        "triangle": "openId:com.google.Chrome",
+        "circle": "openId:com.microsoft.VSCode",
+    ]
+    /// 0...1, how closely a drawing must match a shape.
+    var shapeMinScore = 0.82
+    /// How much better the best shape must be than the runner-up (rejects ambiguous drawings).
+    var shapeMinMargin = 0.05
+
+    /// AI Analyzer (Groq): vision model reads the screenshot, answer model summarizes / answers.
+    var aiVisionModel = "qwen/qwen3.8-27b"
+    var aiAnswerModel = "openai/gpt-oss-120b"
+
+    var modifierFlag: CGEventFlags {
+        switch modifier.lowercased() {
+        case "option", "alt", "opt": return .maskAlternate
+        case "control", "ctrl": return .maskControl
+        case "shift": return .maskShift
+        case "fn", "function": return .maskSecondaryFn
+        default: return .maskCommand
+        }
+    }
+}
+
+extension Config: Codable {
+    enum CodingKeys: String, CodingKey {
+        case modifier, suppressCursor, edgeWidth, topBand, bottomBand
+        case volumeSensitivity, brightnessSensitivity, scrubStep, scrubBackAction, scrubForwardAction
+        case topTapAction, cornerTapAction, topButtons, shapes, shapeMinScore, shapeMinMargin
+        case aiVisionModel, aiAnswerModel
+    }
+
+    init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func v<T: Decodable>(_ k: CodingKeys, _ d: T) -> T { (try? c.decodeIfPresent(T.self, forKey: k)) ?? d }
+        modifier = v(.modifier, modifier)
+        suppressCursor = v(.suppressCursor, suppressCursor)
+        edgeWidth = v(.edgeWidth, edgeWidth)
+        topBand = v(.topBand, topBand)
+        bottomBand = v(.bottomBand, bottomBand)
+        volumeSensitivity = v(.volumeSensitivity, volumeSensitivity)
+        brightnessSensitivity = v(.brightnessSensitivity, brightnessSensitivity)
+        scrubStep = v(.scrubStep, scrubStep)
+        scrubBackAction = v(.scrubBackAction, scrubBackAction)
+        scrubForwardAction = v(.scrubForwardAction, scrubForwardAction)
+        topTapAction = v(.topTapAction, topTapAction)
+        cornerTapAction = v(.cornerTapAction, cornerTapAction)
+        topButtons = v(.topButtons, topButtons)
+        shapes = v(.shapes, shapes)
+        shapeMinScore = v(.shapeMinScore, shapeMinScore)
+        shapeMinMargin = v(.shapeMinMargin, shapeMinMargin)
+        aiVisionModel = v(.aiVisionModel, aiVisionModel)
+        aiAnswerModel = v(.aiAnswerModel, aiAnswerModel)
+    }
+}
+
+enum ConfigStore {
+    static var current = Config()
+
+    static var directory: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/GestureZones", isDirectory: true)
+    }
+    static var fileURL: URL { directory.appendingPathComponent("config.json") }
+
+    static func load() {
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: fileURL.path) {
+            try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
+            let enc = JSONEncoder()
+            enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+            if let data = try? enc.encode(Config()) { try? data.write(to: fileURL) }
+        }
+        do {
+            let data = try Data(contentsOf: fileURL)
+            current = try JSONDecoder().decode(Config.self, from: data)
+            Log.info("Loaded config (modifier: \(current.modifier))")
+        } catch {
+            Log.info("Config error, using defaults: \(error)")
+            current = Config()
+        }
+    }
+}

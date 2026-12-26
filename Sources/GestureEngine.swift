@@ -1,0 +1,327 @@
+import AppKit
+
+/// Turns raw trackpad frames into zone gestures.
+/// modifier = "none" → direct mode: gestures work without holding a key (with safeguards).
+/// otherwise → gestures only while that key is held.
+final class GestureEngine {
+    enum Mode: String {
+        case idle        // nothing happening
+        case waitLift    // fingers down but not ours; wait until all lift
+        case passthrough // modifier + multi-finger or physical click: let macOS handle it
+        case pending     // one finger down, not moved enough to decide yet
+        case volume, brightness, buttons, scrub, shape
+    }
+
+    var enabled = true
+    private(set) var mode: Mode = .idle
+    private var device: UInt = 0
+    private var trackID: Int32 = -1
+    private var start = CGPoint.zero
+    private var last = CGPoint.zero
+    private var startTime = 0.0
+    private var accum = 0.0
+    private var scrubCount = 0
+    private var path: [CGPoint] = []
+    private var selected: Int?
+    /// Keep swallowing clicks briefly after a gesture (tap-to-click fires after lift).
+    private var suppressUntil = 0.0
+    /// A click that landed while we were still deciding; replayed if it was just a normal click.
+    private var heldClick: (type: UInt32, location: CGPoint)?
+    private var swallowUpUntil = 0.0
+    /// Direct mode: a mouse click happened during this touch (so it's a normal click/drag).
+    private var clickSeen = false
+    /// Direct mode: time of the last single tap in the top area (play/pause needs a double tap).
+    private var lastTopTap = 0.0
+
+    private var cfg: Config { ConfigStore.current }
+    private let moveThreshold = 0.035
+    private let tapMaxDuration = 0.45
+    private let longPressTime = 0.45
+    private let doubleTapWindow = 0.45
+
+    var direct: Bool { cfg.modifier.lowercased() == "none" }
+
+    /// Are gestures allowed right now?
+    func gestureKeyActive() -> Bool {
+        // Direct mode: only the trackpad matters; the keyboard never affects gestures.
+        if direct { return true }
+        return modifierDown()
+    }
+
+    // MARK: modifier
+
+    func modifierDown() -> Bool {
+        let flags = CGEventSource.flagsState(.combinedSessionState)
+        let want = cfg.modifierFlag
+        guard flags.contains(want) else { return false }
+        // Require the modifier on its own (so Cmd+Shift etc. stay normal).
+        for other in [CGEventFlags.maskCommand, .maskAlternate, .maskControl, .maskShift] where other != want {
+            if flags.contains(other) { return false }
+        }
+        return true
+    }
+
+    // MARK: zones
+
+    private func isRightEdge(_ p: CGPoint) -> Bool { p.x > 1 - cfg.edgeWidth }
+    private func isLeftEdge(_ p: CGPoint) -> Bool { p.x < cfg.edgeWidth }
+    private func isTop(_ p: CGPoint) -> Bool { p.y > 1 - cfg.topBand }
+    private func isBottom(_ p: CGPoint) -> Bool { p.y < cfg.bottomBand }
+    /// Press-and-hold drawing only starts in the middle of the trackpad.
+    private func isMiddle(_ p: CGPoint) -> Bool { p.x > 0.22 && p.x < 0.78 && p.y > 0.22 && p.y < 0.78 }
+    private func isCorner(_ p: CGPoint) -> Bool { (isLeftEdge(p) || isRightEdge(p)) && (isTop(p) || isBottom(p)) }
+
+    // MARK: frames
+
+    func process(device dev: UInt, touches: [Touch]) {
+        let now = CACurrentMediaTime()
+        if !enabled {
+            if mode != .idle { cancel() }
+            mode = .idle
+            return
+        }
+        if mode != .idle && dev != device { return }   // ignore the other trackpad mid-gesture
+
+        switch mode {
+        case .idle:
+            guard let t = touches.first else { return }
+            device = dev
+            if !gestureKeyActive() { mode = .waitLift; return }
+            if touches.count > 1 { mode = .passthrough; return }
+            trackID = t.id
+            start = CGPoint(x: t.x, y: t.y)
+            last = start
+            startTime = now
+            accum = 0
+            scrubCount = 0
+            path = [start]
+            selected = nil
+            heldClick = nil
+            clickSeen = false
+            mode = .pending
+
+        case .waitLift, .passthrough:
+            if touches.isEmpty { mode = .idle }
+
+        default:
+            if !gestureKeyActive() {
+                cancel()
+                mode = touches.isEmpty ? .idle : .waitLift
+                return
+            }
+            guard let t = touches.first(where: { $0.id == trackID }) else {
+                finish(now: now)
+                mode = touches.isEmpty ? .idle : .waitLift
+                return
+            }
+            if mode == .pending && touches.count > 1 { mode = .passthrough; return }
+            update(CGPoint(x: t.x, y: t.y), now: now)
+        }
+    }
+
+    private func update(_ p: CGPoint, now: Double) {
+        if mode == .pending {
+            let dx = (p.x - start.x) * 1.6, dy = p.y - start.y   // trackpad aspect correction
+            let moved = hypot(dx, dy) > moveThreshold
+            if direct && !moved && !clickSeen && isMiddle(start) && now - startTime > longPressTime {
+                // Direct mode: press-and-hold, then draw.
+                mode = .shape
+                path = [p]
+                last = p
+                InkTrail.shared.begin()
+                HUD.shared.show(symbol: "pencil.and.scribble", text: "Draw a shape…")
+                Log.info("Gesture: shape (long press)")
+                return
+            }
+            guard moved else { return }
+            if direct {
+                // Give a second finger time to land (two-finger scroll etc.).
+                guard now - startTime > 0.05 else { return }
+                if clickSeen { mode = .passthrough; return }   // click-and-drag
+            }
+            let vertical = direct ? abs(dy) > abs(dx) * 1.3 : abs(dy) > abs(dx)
+            let horizontal = direct ? abs(dx) > abs(dy) * 1.3 : !vertical
+            if vertical && isRightEdge(start) {
+                mode = .volume
+            } else if vertical && isLeftEdge(start) {
+                mode = .brightness
+            } else if horizontal && isTop(start) && !cfg.topButtons.isEmpty {
+                mode = .buttons
+                ButtonStrip.shared.show(cfg.topButtons, selected: nil)
+            } else if horizontal && isBottom(start) {
+                mode = .scrub
+            } else if direct {
+                mode = .passthrough   // ordinary cursor movement
+                if let click = heldClick { replay(click); heldClick = nil; swallowUpUntil = 0 }
+                return
+            } else {
+                mode = .shape
+            }
+            Log.info("Gesture: \(mode.rawValue)")
+            last = start
+        }
+
+        switch mode {
+        case .volume:
+            let level = Volume.adjust(by: (p.y - last.y) * cfg.volumeSensitivity)
+            let lv = level ?? Volume.get() ?? 0
+            HUD.shared.show(symbol: lv == 0 ? "speaker.slash.fill" : lv < 0.33 ? "speaker.wave.1.fill" : lv < 0.66 ? "speaker.wave.2.fill" : "speaker.wave.3.fill", level: lv)
+            last = p
+        case .brightness:
+            let level = Brightness.adjust(by: (p.y - last.y) * cfg.brightnessSensitivity)
+            HUD.shared.show(symbol: "sun.max.fill", level: level ?? 0.5)
+            last = p
+        case .scrub:
+            accum += p.x - last.x
+            last = p
+            let step = max(0.01, cfg.scrubStep)
+            while accum >= step {
+                Actions.perform(cfg.scrubForwardAction); accum -= step; scrubCount += 1
+            }
+            while accum <= -step {
+                Actions.perform(cfg.scrubBackAction); accum += step; scrubCount -= 1
+            }
+            if scrubCount != 0 {
+                HUD.shared.show(symbol: scrubCount > 0 ? "forward.fill" : "backward.fill",
+                                text: (scrubCount > 0 ? "Forward ×" : "Back ×") + "\(abs(scrubCount))")
+            }
+        case .buttons:
+            let n = cfg.topButtons.count
+            if p.y < 0.45 {
+                selected = nil   // slide down to cancel
+            } else {
+                let f = (p.x - 0.04) / 0.92
+                selected = min(n - 1, max(0, Int(f * Double(n))))
+            }
+            ButtonStrip.shared.select(selected)
+        case .shape:
+            if let l = path.last, hypot(p.x - l.x, p.y - l.y) > 0.004 {
+                path.append(p)
+                InkTrail.shared.update(path)
+            }
+        default:
+            break
+        }
+    }
+
+    private func finish(now: Double) {
+        switch mode {
+        case .pending:
+            let isTap = now - startTime < tapMaxDuration
+            if isTap && isCorner(start) {
+                Actions.perform(cfg.cornerTapAction)
+                suppressUntil = now + 0.5
+            } else if isTap && isTop(start) && direct && now - lastTopTap > doubleTapWindow {
+                lastTopTap = now   // first tap of a double tap
+                if let click = heldClick { replay(click) }
+            } else if isTap && isTop(start) {
+                lastTopTap = 0
+                Actions.perform(cfg.topTapAction)
+                HUD.shared.show(symbol: "playpause.fill", text: "Play / Pause")
+                suppressUntil = now + 0.5
+            } else if let click = heldClick {
+                // Just an ordinary Cmd+click: replay it.
+                replay(click)
+            }
+            // Other taps do nothing, and tap-to-click goes through normally.
+        case .buttons:
+            ButtonStrip.shared.hide()
+            if let i = selected, i < cfg.topButtons.count {
+                let b = cfg.topButtons[i]
+                HUD.shared.show(symbol: b.icon ?? "checkmark", text: b.label)
+                // Let the strip fade before e.g. a screenshot starts.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { Actions.perform(b.action) }
+            }
+            suppressUntil = now + 0.5
+        case .shape:
+            suppressUntil = now + 0.5
+            guard let m = Shapes.recognize(path) else {
+                InkTrail.shared.end(label: nil, success: false)
+                break
+            }
+            Log.info(String(format: "Shape: %@ (score %.2f, margin %.2f)", m.name, m.score, m.margin))
+            if m.score >= cfg.shapeMinScore, m.margin >= cfg.shapeMinMargin,
+               let action = cfg.shapes[m.name], action != "none" {
+                InkTrail.shared.end(label: "\(m.name.uppercased()) → \(Self.describe(action))", success: true)
+                Actions.perform(action)
+            } else {
+                // Not sure → do nothing (no false positives).
+                InkTrail.shared.end(label: "Not recognized", success: false)
+            }
+        case .volume, .brightness, .scrub:
+            suppressUntil = now + 0.5
+        default:
+            break
+        }
+    }
+
+    private func replay(_ click: (type: UInt32, location: CGPoint)) {
+        let right = click.type == CGEventType.rightMouseDown.rawValue
+        let flags = CGEventSource.flagsState(.combinedSessionState)
+        for type in right ? [CGEventType.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp] {
+            let ev = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: click.location,
+                             mouseButton: right ? .right : .left)
+            ev?.flags = flags
+            ev?.post(tap: .cgSessionEventTap)
+        }
+    }
+
+    private func cancel() {
+        if mode == .buttons { ButtonStrip.shared.hide() }
+        if mode == .shape { InkTrail.shared.cancel() }
+        selected = nil
+        path = []
+    }
+
+    static func describe(_ action: String) -> String {
+        if action.hasPrefix("open:") { return String(action.dropFirst(5)) }
+        if action.hasPrefix("keys:") { return String(action.dropFirst(5)) }
+        if action.hasPrefix("openId:") {
+            let id = String(action.dropFirst(7))
+            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
+                return url.deletingPathExtension().lastPathComponent
+            }
+            return id
+        }
+        return action
+    }
+
+    // MARK: cursor / click suppression (called from the event tap)
+
+    func shouldSuppress(eventType: UInt32, location: CGPoint) -> Bool {
+        let now = CACurrentMediaTime()
+        let isDown = eventType == CGEventType.leftMouseDown.rawValue || eventType == CGEventType.rightMouseDown.rawValue
+        let isUp = eventType == CGEventType.leftMouseUp.rawValue || eventType == CGEventType.rightMouseUp.rawValue
+        if isUp && now < swallowUpUntil {
+            swallowUpUntil = 0   // the up of a click we held back
+            return true
+        }
+        guard enabled, cfg.suppressCursor, gestureKeyActive() else { return false }
+        switch mode {
+        case .pending where direct:
+            guard isDown else { return false }   // cursor moves normally until a gesture starts
+            // Hold clicks only where a tap might mean something; elsewhere it's a normal click.
+            let tapZone = isCorner(start) || (isTop(start) && now - lastTopTap < doubleTapWindow)
+            if tapZone && heldClick == nil {
+                heldClick = (eventType, location)
+                swallowUpUntil = now + 2
+                return true
+            }
+            clickSeen = true
+            return false
+        case .pending:
+            if isDown && heldClick == nil {
+                // Hold it: it's either a tap gesture or a normal Cmd+click (replayed on lift).
+                heldClick = (eventType, location)
+                swallowUpUntil = now + 2
+            }
+            return true
+        case .volume, .brightness, .buttons, .scrub, .shape:
+            return true
+        case .idle:
+            return CACurrentMediaTime() < suppressUntil
+        case .waitLift, .passthrough:
+            return false
+        }
+    }
+}
