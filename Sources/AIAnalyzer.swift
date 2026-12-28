@@ -183,9 +183,13 @@ final class AIAnalyzer: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         switch mode {
         case .analyze: return """
             You are a screen assistant. You get the content of the page the user is looking at.
-            • If it contains questions, problems, quizzes, MCQs, exercises or code to fix: solve them. For each, \
-            give the final answer first (bold), then a short explanation.
-            • Otherwise: give a concise summary (2–3 sentence overview + key points as bullets).
+            • If it contains ANY question, riddle, puzzle, crossword / cryptic clue, quiz, MCQ, math problem, \
+            exercise or code to fix: SOLVE it — do NOT summarize. Ignore hints, ads and site chrome around it. \
+            For each one, give the final answer first in bold (e.g. **Answer: MIRACLE**), then a short \
+            explanation of how you got it. For cryptic clues, check the answer fits the letter count and \
+            explain definition + wordplay. Never answer "I don't know" — give your best answer.
+            • Only if there is nothing to answer or solve: give a concise summary (2–3 sentence overview + \
+            key points as bullets).
             Be direct and compact. Use simple markdown (bold, bullets, `code`).
             """
         case .reply: return """
@@ -341,15 +345,28 @@ final class AIAnalyzer: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         ]
         if !transcript.isEmpty { messages.append(["role": "assistant", "content": transcript]) }
         if let q = question { messages.append(["role": "user", "content": q]) }
-        do {
-            return try await Groq.chat(model: cfg.aiAnswerModel, messages: messages,
-                                       extra: ["max_completion_tokens": 3000], preferKey: 1)
-        } catch GroqError.http(let code, let msg) where code == 400 || code == 404 {
-            // Answer model unavailable → let Qwen answer too.
-            Log.info("AI: answer model failed (\(code): \(msg)); falling back to \(cfg.aiVisionModel)")
-            return try await Groq.chat(model: cfg.aiVisionModel, messages: messages,
-                                       extra: ["max_completion_tokens": 3000], preferKey: 1)
+        // Reasoning models think before answering: give them room, or the visible answer comes back empty.
+        let reasoning = cfg.aiAnswerModel.contains("gpt-oss")
+        for effort in reasoning ? ["high", "medium"] : [""] {
+            var extra: [String: Any] = ["max_completion_tokens": 16000]
+            if !effort.isEmpty { extra["reasoning_effort"] = effort }
+            do {
+                let out = try await Groq.chat(model: cfg.aiAnswerModel, messages: messages, extra: extra, preferKey: 1)
+                if !out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return out }
+                Log.info("AI: empty answer from \(cfg.aiAnswerModel) (effort \(effort)); retrying")
+            } catch GroqError.http(let code, let msg) where code == 400 || code == 404 {
+                Log.info("AI: answer model failed (\(code): \(msg))")
+                break
+            }
         }
+        // Last resort: let Qwen answer too.
+        Log.info("AI: falling back to \(cfg.aiVisionModel)")
+        let out = try await Groq.chat(model: cfg.aiVisionModel, messages: messages,
+                                      extra: ["max_completion_tokens": 8000], preferKey: 1)
+        if out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "_The AI returned an empty answer — press **Re-scan** to try again._"
+        }
+        return out
     }
 
     // MARK: screenshot
