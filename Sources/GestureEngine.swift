@@ -88,6 +88,12 @@ final class GestureEngine {
 
     // MARK: zones
 
+    /// Scrub the video in the tab you're looking at (browser), else send the configured keys.
+    private func scrubStep(_ spec: String, seconds: Double) {
+        if spec.hasPrefix("keys:"), FrontMedia.seek(seconds: seconds, fallbackKeys: String(spec.dropFirst(5))) { return }
+        Actions.perform(spec)
+    }
+
     private func isRightEdge(_ p: CGPoint) -> Bool { p.x > 1 - cfg.edgeWidth }
     private func isLeftEdge(_ p: CGPoint) -> Bool { p.x < cfg.edgeWidth }
     private func isTop(_ p: CGPoint) -> Bool { p.y > 1 - cfg.topBand }
@@ -305,10 +311,10 @@ final class GestureEngine {
             last = p
             let step = max(0.01, cfg.scrubStep)
             while accum >= step {
-                Actions.perform(cfg.scrubForwardAction); accum -= step; scrubCount += 1
+                scrubStep(cfg.scrubForwardAction, seconds: 5); accum -= step; scrubCount += 1
             }
             while accum <= -step {
-                Actions.perform(cfg.scrubBackAction); accum += step; scrubCount -= 1
+                scrubStep(cfg.scrubBackAction, seconds: -5); accum += step; scrubCount -= 1
             }
             if scrubCount != 0 {
                 HUD.shared.show(symbol: scrubCount > 0 ? "forward.fill" : "backward.fill",

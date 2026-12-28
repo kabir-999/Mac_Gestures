@@ -34,9 +34,9 @@ After updating the code, run `./install.sh` again and turn Accessibility back on
 |---|---|
 | Slide up/down on the **right edge** | Volume up/down |
 | Slide up/down on the **left edge** | Screen brightness up/down |
-| Slide sideways on the **bottom edge** | Skip back/forward in a video |
+| Slide sideways on the **bottom edge** | Skip back/forward in the video in the tab you're looking at (5 s a step) |
 | Slide sideways on the **top edge**, then lift | Shows a button bar: **Screenshot**, **Record** (screen recording), **Play/Pause**, **AI Analyze**. Lift on the one you want. |
-| **Double-tap** the top area | Play or pause music/video |
+| **Double-tap** the top area | Play or pause the video in the tab/window you're looking at (not some tab in the background). For any website in Chrome: View → Developer → **Allow JavaScript from Apple Events** (Safari: Develop menu). |
 | **Tap** any corner | Mute or unmute |
 | **Hold the bottom-left corner** and speak, then lift | Ask AI a question out loud about what's on your screen |
 | **Hold the top-left corner** | Shows the last things you copied. Slide down to pick one, lift to paste it. |

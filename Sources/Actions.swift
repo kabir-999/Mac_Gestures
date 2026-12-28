@@ -23,7 +23,7 @@ enum Actions {
 
         switch kind {
         case "", "none": break
-        case "playPause": MediaKey.post(MediaKey.play)
+        case "playPause": FrontMedia.playPause()
         case "next": MediaKey.post(MediaKey.next)
         case "previous": MediaKey.post(MediaKey.previous)
         case "mute": MediaKey.post(MediaKey.mute)
